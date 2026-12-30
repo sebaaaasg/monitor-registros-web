@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Monitor de registros - En vivo</title>
+<!-- Pantalla de la app del monitor (monitor.py). El estado llega de /estado y los datos de /datos. -->
+<style>
+  :root { color-scheme:light dark; --bg:#f6f7f9; --card:#fff; --tx:#1d2330; --mut:#6b7280; --bd:#e3e6eb;
+          --s0:#c9ced6; --s1:#e0a526; --s2:#d64545; --s3:#2e9d5b; --acc:#2563eb; --amb:#fdf3dc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171c; --card:#1d2129; --tx:#e6e8ec; --mut:#9aa1ad; --bd:#2c313b; --s0:#4a5160; --amb:#3a3020; }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; font:14px/1.45 system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--tx) }
+  header { padding:12px 24px; display:flex; gap:10px 16px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--bd); background:var(--card) }
+  h1 { font-size:18px; margin:0; flex:1 }
+  h2 { font-size:15px; margin:24px 0 10px }
+  #cuerpo { flex:1; overflow:auto }
+  main { padding:20px 24px; max-width:1500px; margin:auto }
+  .chip { padding:4px 10px; border-radius:999px; border:1px solid var(--bd); font-size:13px; white-space:nowrap }
+  .chip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--mut) }
+  .chip.ok i { background:var(--s3) } .chip.mal { color:var(--s2); border-color:var(--s2) } .chip.mal i { background:var(--s2) }
+  .chip.aviso i { background:var(--s1) }
+  #viejo { background:var(--s2); color:#fff; padding:8px 24px }
+  .kpis, .partners { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); margin-bottom:20px }
+  .partners { grid-template-columns:repeat(auto-fill,minmax(340px,1fr)) }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:14px 16px }
+  .kpi b { display:block; font-size:24px; font-variant-numeric:tabular-nums }
+  .kpi span, .mut { color:var(--mut); font-size:12px }
+  .partner { cursor:pointer } .partner.sel { outline:2px solid var(--acc) }
+  .partner h3 { margin:0 0 8px; font-size:14px }
+  .row { display:flex; justify-content:space-between; font-size:13px; margin:4px 0 }
+  .bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--s0); margin:6px 0 }
+  .bar i { display:block; height:100% }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--mut); margin-bottom:12px }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px }
+  select, button, input[type=search], input[type=number] { padding:6px 8px; border:1px solid var(--bd); border-radius:6px; background:var(--card); color:var(--tx) }
+  select { max-width:280px }
+  label, button { cursor:pointer }
+  #fIntervalo { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px }
+  #minutos { width:70px }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--bd); border-radius:10px; overflow:hidden }
+  th, td { padding:7px 10px; border-bottom:1px solid var(--bd); text-align:left; font-size:13px }
+  th { background:var(--bg); position:sticky; top:0 } th[data-k] { cursor:pointer; user-select:none }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums } td.n { white-space:nowrap }
+  tr.st { cursor:pointer } tr.st:hover td { background:var(--bg) } tr.estancado td { background:var(--amb) }
+  tr.items > td { background:var(--bg); padding:0 10px 10px 30px }
+  .badge { display:inline-block; min-width:20px; padding:0 6px; margin-right:6px; border-radius:10px; background:var(--acc); color:#fff; font-size:11px; text-align:center }
+  .tag { padding:1px 6px; border-radius:4px; font-size:11px; background:var(--bg); border:1px solid var(--bd); white-space:nowrap }
+  .tag.bad, .tag.rechazo { color:var(--s2); border-color:var(--s2) } .tag.completo { color:var(--s3); border-color:var(--s3) }
+  .tag.estancado { color:var(--s1); border-color:var(--s1) }
+  .chk { width:1% } .chk label { display:block; padding:6px } .chk input { width:17px; height:17px; margin:0; display:block; cursor:pointer }
+  #resumen { position:sticky; bottom:0; margin-top:20px; box-shadow:0 -4px 16px #0003 }
+  #resumen textarea { width:100%; height:200px; margin-top:10px; padding:10px; font:13px/1.45 Consolas, monospace; background:var(--bg); color:var(--tx); border:1px solid var(--bd); border-radius:6px; resize:vertical }
+  .incluir { margin-bottom:20px }
+  .incluir summary { cursor:pointer } .incluir .filters { margin:12px 0 10px }
+  .incluir .lista { display:grid; gap:2px 12px; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); max-height:240px; overflow:auto }
+  #catPanel .lista { grid-template-columns:repeat(auto-fill,minmax(280px,1fr)) }
+  .incluir .lista label { display:flex; gap:6px; align-items:center; padding:3px 0 }
+  .incluir .lista label:has(input:not(:checked)) { color:var(--mut); text-decoration:line-through }
+  .incluir .info.bad { color:var(--s2) }
+  .eventos td { padding:5px 10px } .eventos tr.nuevo td { font-weight:600 }
+  .barra { display:flex; gap:8px; align-items:center; flex-wrap:wrap; width:100%; font-size:13px }
+  .hueco { flex:1 }
+  button:disabled { opacity:.5; cursor:default }
+  .prim { background:var(--acc); border-color:var(--acc); color:#fff }
+  .link { padding:0; border:0; background:none; color:var(--acc); font-size:12px } .link:hover { text-decoration:underline }
+  progress { width:180px; accent-color:var(--acc) }
+  nav { display:flex; gap:4px; padding:0 24px; border-bottom:1px solid var(--bd); background:var(--card) }
+  nav button { border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 14px; background:none }
+  nav button[aria-selected=true] { border-color:var(--acc); color:var(--acc); font-weight:600 }
+  .eventos tr[data-id] { cursor:pointer } .eventos tr[data-id]:hover td { background:var(--bg) }
+  #actividad { margin:0; font:12px/1.5 Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+  dialog { width:min(620px,94vw); padding:20px; border:1px solid var(--bd); border-radius:12px; background:var(--card); color:var(--tx) }
+  dialog::backdrop { background:#0007 } dialog h2 { margin-top:0 }
+  dialog input[type=text], dialog textarea { width:100%; padding:8px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--tx) }
+  dialog textarea { height:min(420px,50vh); font:13px/1.45 Consolas, monospace; resize:vertical }
+  dialog .filters { margin:14px 0 0 } dialog .row { align-items:center } dialog input[type=number] { width:80px }
+  dialog fieldset { margin:12px 0; padding:8px 12px; border:1px solid var(--bd); border-radius:6px; display:grid; grid-template-columns:1fr 1fr; gap:4px }
+  .bad { color:var(--s2) }
+  [hidden] { display:none !important }
+</style>
+</head>
+<body>
+<header>
+  <h1>◆ Monitor en vivo</h1>
+  <span class="chip" id="sesion"></span>
+  <span class="mut" id="reloj"></span>
+  <form id="fIntervalo">
+    <label for="minutos">Revisar cada</label>
+    <input id="minutos" type="number" min="5" max="240" step="1" required>
+    <span>min</span>
+    <button>Guardar</button>
+    <label title="Al abrir el monitor se revisan todos; después se dejan de leer las fotos de los registros en Approved."><input type="checkbox" id="fOmitir"> Omitir aprobados</label>
+  </form>
+  <div class="barra">
+    <button type="button" class="prim" id="revisar">Revisar ahora</button>
+    <button type="button" id="pausar">Pausar</button>
+    <button type="button" id="abrirLista">Lista de seguimiento</button>
+    <button type="button" id="abrirConfig">Configuración</button>
+    <button type="button" id="abrirPortal" title="Abre el portal en el navegador con la sesión del monitor">Abrir portal</button>
+    <span class="mut" id="guardado" role="status"></span>
+    <span class="hueco"></span>
+    <span id="avance" hidden><span class="mut"></span> <progress aria-label="Avance de la revisión"></progress></span>
+    <label><input type="checkbox" id="encima"> Siempre visible</label>
+  </div>
+</header>
+<div id="viejo" hidden></div>
+<nav role="tablist">
+  <button type="button" role="tab" data-vista="vTareas" aria-controls="vTareas" aria-selected="true">Tareas</button>
+  <button type="button" role="tab" data-vista="vNovedades" aria-controls="vNovedades" aria-selected="false">Novedades</button>
+  <button type="button" role="tab" data-vista="vActividad" aria-controls="vActividad" aria-selected="false">Actividad</button>
+</nav>
+<div id="cuerpo">
+<main id="vTareas" role="tabpanel">
+  <details id="btsPanel" class="card incluir"></details>
+  <details id="catPanel" class="card incluir"></details>
+  <div class="kpis" id="kpis"></div>
+  <div class="legend">
+    <span>Imágenes:</span>
+    <span><i style="background:var(--s3)"></i>Aprobadas</span>
+    <span><i style="background:var(--s1)"></i>Pendientes de revisión</span>
+    <span><i style="background:var(--s2)"></i>Rechazadas</span>
+    <span><i style="background:var(--s0)"></i>Faltan cargar</span>
+  </div>
+  <div class="partners" id="partners"></div>
+  <div class="filters">
+    <select id="fPartner" aria-label="Partner"></select>
+    <select id="fBts" aria-label="BTS"></select>
+    <select id="fCat" aria-label="Item Category"></select>
+    <select id="fStatus" aria-label="Estado"></select>
+    <select id="fRech" aria-label="Rechazos">
+      <option value="">Con y sin rechazos</option>
+      <option value="sin">Sin items rechazados</option>
+      <option value="con">Con algún item rechazado</option>
+    </select>
+    <input id="fText" type="search" placeholder="Buscar tarea / BTS / statement / ID…" aria-label="Buscar">
+    <label><input type="checkbox" id="fNov"> Solo con novedades</label>
+    <label><input type="checkbox" id="fComp"> Ocultar completas</label>
+    <span class="mut" id="count"></span>
+  </div>
+  <table>
+    <thead><tr>
+      <th class="chk" aria-label="Seleccionar"></th><th data-k="desc">Tarea</th><th data-k="partner">Partner</th><th data-k="cat">Categoría</th>
+      <th data-k="status">Estado</th><th data-k="items" class="n">Items</th>
+      <th data-k="cargadas" class="n">Imágenes</th><th data-k="pct" class="n">Cumplimiento</th>
+      <th data-k="aprob" class="n">Imágenes por estado</th><th data-k="hoy">Hoy</th><th data-k="cambio" class="n">Últ. cambio</th>
+    </tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div id="resumen" class="card" hidden>
+    <div class="filters" style="margin:0">
+      <b id="selCount" style="flex:1"></b>
+      <select id="formato" aria-label="Qué copiar">
+        <option value="msg">Mensaje (Statement / BTS / categoría)</option>
+        <option value="ids">Solo IDs</option>
+      </select>
+      <button id="copiar">Copiar</button>
+      <button id="selClear">Quitar selección</button>
+    </div>
+    <textarea id="mensaje" aria-label="Mensaje para el reporte" spellcheck="false"></textarea>
+  </div>
+</main>
+<main id="vNovedades" role="tabpanel" hidden>
+  <div class="filters"><button type="button" id="vistas">Marcar todo como visto</button>
+    <span class="mut">Haz clic en una novedad para ver su statement.</span></div>
+  <table class="eventos"><tbody id="eventos"></tbody></table>
+</main>
+<main id="vActividad" role="tabpanel" hidden><pre id="actividad" class="card"></pre></main>
+</div>
+<dialog id="dLista" aria-labelledby="tLista"><form>
+  <h2 id="tLista">Statements a vigilar</h2>
+  <p class="mut">Uno por línea, tal como se buscan en el portal (Statement number).</p>
+  <textarea id="listaTexto" aria-labelledby="tLista" spellcheck="false"></textarea>
+  <div class="filters"><button type="button" id="importar">Importar TXT…</button><input type="file" id="archivo" accept=".txt" hidden>
+    <button type="button" id="ultima">Usar la última consulta</button><span class="mut" id="cuenta"></span></div>
+  <div class="filters"><span class="hueco bad" id="errLista" role="alert"></span>
+    <button type="button" data-cerrar>Cancelar</button><button class="prim">Guardar</button></div>
+</form></dialog>
+<dialog id="dConfig" aria-labelledby="tConfig"><form>
+  <h2 id="tConfig">Configuración</h2>
+  <div id="numeros"></div>
+  <label>Omitir si Item Category contiene (separar con comas):<input type="text" id="omitir"></label>
+  <fieldset id="avisos"></fieldset>
+  <label><input type="checkbox" id="windows"> Mostrar notificaciones de Windows</label>
+  <div class="filters"><span class="hueco bad" id="errConfig" role="alert"></span>
+    <button type="button" data-cerrar>Cancelar</button><button class="prim">Guardar</button></div>
+</form></dialog>
+<script>
+let DATOS = null, ESTADO = null, version = '', escritos = 0, conectado = true;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = (a, b) => b ? a / b * 100 : 0;
+const fecha = ts => ts ? new Date(ts.replace(' ', 'T')) : null;
+const esHoy = d => d.toDateString() === new Date().toDateString();
+const corta = ts => { const d = fecha(ts); if (!d) return '';
+  const h = d.toTimeString().slice(0, 5); return esHoy(d) ? h : `${d.getDate()}/${d.getMonth() + 1} ${h}` };
+const textoHoy = (f, a) => [f && `${f > 0 ? '+' : ''}${f} fotos`, a && `${a > 0 ? '+' : ''}${a} aprob.`].filter(Boolean).join(' · ');
+const sum = (arr, k) => arr.reduce((a, s) => a + s[k], 0);
+function stateBar(o) {
+  const t = o.s0 + o.s1 + o.s2 + o.s3 || 1;
+  return `<div class="bar" title="Aprobadas ${o.s3} · Pendientes ${o.s1} · Rechazadas ${o.s2} · Faltan ${o.s0}">` +
+    [['s3', o.s3], ['s1', o.s1], ['s2', o.s2]].map(([c, v]) => `<i style="width:${v / t * 100}%;background:var(--${c})"></i>`).join('') + '</div>';
+}
+
+// Filtros, orden y filas abiertas sobreviven al cerrar o recargar la página
+const guardado = JSON.parse(localStorage.getItem('monitorVivo') || '{}');
+const abiertos = new Set(guardado.abiertos || []);
+const sel = new Set();  // tareas marcadas para el mensaje
+let tareas = [], sortK = guardado.sortK || 'pct', sortDir = guardado.sortDir || 1;
+const LISTAS = { partner: '#fPartner', fBts: '#fBts', fCat: '#fCat', fStatus: '#fStatus', fRech: '#fRech' };
+function guardar() {
+  localStorage.setItem('monitorVivo', JSON.stringify({ ...Object.fromEntries(Object.entries(LISTAS).map(([k, s]) => [k, $(s).value])),
+    ...Object.fromEntries(multis.map(m => [m.campo, { todas: m.todas, set: [...m.set] }])), texto: $('#fText').value,
+    nov: $('#fNov').checked, comp: $('#fComp').checked, abiertos: [...abiertos], sortK, sortDir }));
+}
+
+// Cada fila es un registro (ID) del portal; un statement sin registros ocupa una fila propia
+function armarTareas() {
+  const nuevas = {}; // novedades sin ver de cada registro
+  for (const e of DATOS.eventos) if (!e.visto && e.item_id) nuevas[e.item_id] = (nuevas[e.item_id] || 0) + 1;
+  tareas = DATOS.filas.flatMap(f => {
+    const st = f.nombre.replace(/^[:\s]+/, '');
+    if (!f.items.length) return [{ k: 'st:' + f.clave, st, desc: '', id: '', partner: '(sin registros)', bts: '', categoria: '',
+      status: f.estado === 'OK' ? 'SIN REGISTROS' : f.estado, items: 0, itemsOk: 0, cargadas: 0, esperadas: 0, s0: 0, s1: 0, s2: 0, s3: 0,
+      pct: 0, aprob: 0, hoy: 0, cambio: f.ultimo_cambio || '', nov: 0, detalle: [] }];
+    return f.items.map(it => {
+      const m = it.m, car = m.cargadas || 0, esp = m.esperadas || 0, apr = m.img_aprobadas || 0;
+      const dias = it.ultimo_cambio ? Math.floor((Date.now() - fecha(it.ultimo_cambio)) / 864e5) : 0;
+      return { k: 'item:' + it.item_id, st, desc: it.descripcion, id: it.item_id, partner: it.partner || '—', bts: it.bts || '', categoria: it.categoria || '',
+        status: it.process_status || '—', items: m.paneles || 0, itemsOk: (it.tareas || []).filter(r => estado(r) === 'Aprobado').length,
+        cargadas: car, esperadas: esp, s0: Math.max(0, esp - car), s1: m.img_pendientes || 0, s2: m.img_rechazadas || 0, s3: apr,
+        pct: pct(car, esp), aprob: pct(apr, esp), hoy: it.hoy_fotos + it.hoy_aprob, hoyTexto: textoHoy(it.hoy_fotos, it.hoy_aprob),
+        cambio: it.ultimo_cambio || '', dias, completa: it.terminado, nov: nuevas[it.item_id] || 0, detalle: it.tareas,
+        estancada: !it.terminado && it.process_status !== 'Approved' && dias >= DATOS.dias_estancado };
+    });
+  });
+  for (const t of tareas) t.cat = t.categoria || '—';
+}
+
+function estado(r) {
+  return r.img_rechazadas ? 'Con rechazo' : !r.cargadas ? 'Sin imágenes' : r.cargadas < r.esperadas ? 'Incompleto'
+    : r.img_pendientes ? 'Pendiente de revisión' : r.img_aprobadas >= r.esperadas ? 'Aprobado' : '?';
+}
+function filaItems(t) {
+  if (!t.detalle) return '<tr class="items"><td colspan="11" class="mut">El detalle por item aparecerá después de la próxima revisión.</td></tr>';
+  return `<tr class="items"><td colspan="11"><table><tr><th>Item</th><th class="n">Cargadas</th><th class="n">Esperadas</th><th class="n">Faltan</th>
+    <th class="n">Por revisar</th><th class="n">Rechazadas</th><th>Estado</th></tr>` +
+    (t.detalle.map(r => `<tr><td>${esc(r.nombre)}</td><td class="n">${r.cargadas}</td><td class="n">${r.esperadas}</td>
+      <td class="n">${Math.max(0, r.esperadas - r.cargadas)}</td><td class="n">${r.img_pendientes}</td><td class="n">${r.img_rechazadas}</td><td>${estado(r)}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="mut">Sin items</td></tr>') + '</table></td></tr>';
+}
+
+function cabecera() {
+  if (!conectado) {
+    $('#viejo').hidden = false;
+    $('#viejo').textContent = 'Sin conexión con el monitor: ¿está abierto?' + (DATOS ? ` Se muestran los datos de las ${corta(DATOS.generado)}.` : '');
+  }
+  if (!DATOS || !ESTADO) return;
+  const s = ESTADO.sesion, chip = $('#sesion');
+  chip.className = 'chip ' + ({ ok: 'ok', error: 'aviso', login: 'mal', cerrado: 'mal', detenido: 'mal' }[s.clave] || '');
+  chip.innerHTML = `<i></i>${esc(s.texto || '—')}`;
+  const partes = [`Datos de las ${corta(DATOS.generado)}`];
+  const u = ESTADO.ultima_revision;
+  if (u) partes.push(`última revisión ${corta(u.ts)} (${u.minutos} min, ${u.novedades} novedades${u.errores ? `, ${u.errores} errores` : ''})`);
+  if (ESTADO.pausado) partes.push('en pausa');
+  else if (ESTADO.proxima) {
+    const falta = Math.max(0, Math.round((fecha(ESTADO.proxima) - Date.now()) / 1000));
+    partes.push(`próxima ${corta(ESTADO.proxima)} (en ${Math.floor(falta / 60)}:${String(falta % 60).padStart(2, '0')})`);
+  }
+  $('#reloj').textContent = partes.join(' · ');
+  if (!conectado) return;
+  // El monitor renueva los datos al menos cada 5 min; si no, está trabado o en una revisión muy larga
+  const minutos = (Date.now() - fecha(DATOS.generado)) / 60000;
+  $('#viejo').hidden = minutos < 11;
+  $('#viejo').textContent = `Estos datos tienen ${Math.round(minutos)} minutos.`;
+}
+
+function agg(list) {
+  const o = {}; for (const k of ['items', 'cargadas', 'esperadas', 's0', 's1', 's2', 's3', 'itemsOk']) o[k] = sum(list, k);
+  o.n = list.length; o.completas = list.filter(t => t.completa).length;
+  return o;
+}
+const activa = t => multis.every(m => marcado(m, t[m.campo]));
+
+function pintar() {
+  const [fp, fb, fc, fs, fr] = Object.values(LISTAS).map(s => $(s).value), ft = $('#fText').value.trim().toLowerCase();
+  // "Sin rechazos" solo cuenta tareas que ya tienen items
+  const rech = t => fr === 'sin' ? t.items && !t.s2 : fr === 'con' ? t.s2 > 0 : true;
+  const scope = tareas.filter(t => activa(t) && (!fb || t.bts === fb) && (!fc || t.categoria === fc) && (!fs || t.status === fs) && rech(t));
+  const elegidas = scope.filter(t => !fp || t.partner === fp), t = agg(elegidas);
+  const deHoy = DATOS.eventos.filter(e => esHoy(fecha(e.ts)));
+  $('#kpis').innerHTML = [
+    [t.n, 'Tareas'], [t.items, 'Items'],
+    [`${t.cargadas} / ${t.esperadas}`, 'Imágenes cargadas / esperadas'],
+    [pct(t.cargadas, t.esperadas).toFixed(1) + '%', 'Cumplimiento de imágenes'],
+    [`${t.s3} / ${t.esperadas}`, 'Imágenes aprobadas'],
+    [pct(t.s3, t.esperadas).toFixed(1) + '%', 'Aprobación de imágenes'], [t.s2, 'Imágenes rechazadas'],
+    [`${t.itemsOk} / ${t.items}`, 'Items con todo aprobado'],
+    [elegidas.filter(t => t.status === 'NO CREADO').length, 'Statements no creados'],
+    [elegidas.filter(t => t.estancada).length, `Tareas sin avance (≥ ${DATOS.dias_estancado} días)`],
+    [deHoy.length, `Novedades hoy · ${deHoy.filter(e => e.tipo === 'rechazo').length} rechazos`],
+  ].map(([v, l]) => `<div class="card kpi"><b>${v}</b><span>${l}</span></div>`).join('');
+
+  const porPartner = new Map();
+  for (const t of scope) porPartner.set(t.partner, [...(porPartner.get(t.partner) || []), t]);
+  $('#partners').innerHTML = [...porPartner].map(([p, list]) => [p, agg(list)])
+    .sort((a, b) => pct(b[1].cargadas, b[1].esperadas) - pct(a[1].cargadas, a[1].esperadas))
+    .map(([p, a]) => `<div class="card partner ${p === fp ? 'sel' : ''}" data-p="${esc(p)}">
+      <h3>${esc(p)}</h3>
+      <div class="row"><span>Imágenes ${a.cargadas} / ${a.esperadas}</span><b>${pct(a.cargadas, a.esperadas).toFixed(1)}%</b></div>
+      <div class="bar"><i style="width:${pct(a.cargadas, a.esperadas)}%;background:var(--acc)"></i></div>
+      <div class="row"><span>Imágenes aprobadas ${a.s3} / ${a.esperadas}</span><b>${pct(a.s3, a.esperadas).toFixed(1)}%</b></div>
+      ${stateBar(a)}
+      <div class="row mut"><span>${a.n} tareas · ${a.completas} completas</span><span>${a.s2} rechazadas · ${a.s1} por revisar</span></div>
+    </div>`).join('');
+
+  const rows = elegidas.filter(t => (!ft || [t.st, t.bts, t.desc, t.id, t.partner, t.cat].join(' ').toLowerCase().includes(ft))
+      && (!$('#fNov').checked || t.nov) && (!$('#fComp').checked || !t.completa))
+    .sort((a, b) => (a[sortK] > b[sortK] ? 1 : a[sortK] < b[sortK] ? -1 : 0) * sortDir);
+  $('#count').textContent = `${rows.length} de ${tareas.length} tareas`;
+  $('#tbody').innerHTML = rows.map(t => `<tr class="st ${t.estancada ? 'estancado' : ''}" data-k="${esc(t.k)}">
+      <td class="chk"><label><input type="checkbox" aria-label="Seleccionar ${esc(t.st)} ${esc(t.bts)} ${esc(t.cat)}" ${sel.has(t.k) ? 'checked' : ''}></label></td>
+      <td>${t.nov ? `<span class="badge" title="Novedades sin ver">${t.nov}</span>` : ''}${esc(t.desc || t.st)}<br><span class="mut">${esc(t.st)}${t.bts ? ' · ' + esc(t.bts) : ''}${t.id ? ` · ID ${esc(t.id)} · <button type="button" class="link" data-abrir="${esc(t.id)}">Abrir en portal</button>` : ''}</span></td>
+      <td>${esc(t.partner)}</td><td>${esc(t.cat)}</td>
+      <td><span class="tag ${t.status === 'NO CREADO' ? 'bad' : t.status === 'Approved' ? 'completo' : ''}">${esc(t.status)}</span></td>
+      <td class="n">${t.items}</td><td class="n">${t.cargadas} / ${t.esperadas}</td><td class="n">${t.pct.toFixed(0)}%</td>
+      <td style="min-width:140px">${t.items ? stateBar(t) : ''}</td><td>${t.hoyTexto || ''}</td>
+      <td class="n">${corta(t.cambio)}${t.dias ? `<br><span class="mut">hace ${t.dias} d</span>` : ''}</td></tr>` + (abiertos.has(t.k) ? filaItems(t) : '')).join('')
+    || '<tr><td colspan="11" class="mut">Ninguna tarea coincide con los filtros.</td></tr>';
+}
+function pintarNovedades() {
+  const nuevas = DATOS.eventos.filter(e => !e.visto).length;
+  $('[data-vista=vNovedades]').textContent = nuevas ? `Novedades (${nuevas})` : 'Novedades';
+  $('#vistas').disabled = !nuevas;
+  $('#eventos').innerHTML = DATOS.eventos.map(e => `<tr data-id="${e.id}" class="${e.visto ? '' : 'nuevo'}">
+    <td class="n mut">${corta(e.ts)}</td><td>${esc(e.nombre)}</td>
+    <td><span class="tag ${esc(e.tipo)}">${esc(DATOS.tipos[e.tipo] || e.tipo)}</span></td><td>${esc(e.detalle)}</td></tr>`).join('')
+    || '<tr><td class="mut">Sin novedades todavía.</td></tr>';
+}
+
+let intervalo = '';
+const distintos = campo => [...new Set(tareas.map(t => t[campo]))].sort((a, b) => a.localeCompare(b));
+// BTS y categorías que se toman en cuenta. todas=true: set guarda las desmarcadas (lo nuevo entra marcado); todas=false: set guarda las marcadas
+const multis = [['#btsPanel', 'bts', 'BTS', '(sin BTS)'], ['#catPanel', 'categoria', 'Item Category', '(sin categoría)']].map(([id, campo, titulo, vacio]) => {
+  const g = guardado[campo], el = $(id);
+  el.innerHTML = `<summary><b>${titulo} que se toman en cuenta</b> <span class="info mut"></span></summary>
+    <div class="filters"><input type="search" placeholder="Buscar ${titulo}…" aria-label="Buscar ${titulo}">
+      <button type="button" data-marcar="1"></button><button type="button" data-marcar=""></button></div>
+    <div class="lista"></div>`;
+  return { el, campo, vacio, todas: g?.todas ?? true, set: new Set(g?.set), valores: [] };
+});
+const marcado = (m, v) => m.todas !== m.set.has(v);
+const marcar = (m, v, si) => si === m.todas ? m.set.delete(v) : m.set.add(v);
+const textoBuscado = m => m.el.querySelector('input[type=search]').value.trim().toLowerCase();
+const buscados = m => m.valores.filter(v => (v || m.vacio).toLowerCase().includes(textoBuscado(m)));
+function titular(m) {
+  const n = m.valores.filter(v => marcado(m, v)).length, fuera = m.valores.length - n, info = m.el.querySelector('.info');
+  info.textContent = `${n} de ${m.valores.length}` + (fuera ? ` · ${fuera} sin tomar en cuenta` : '');
+  info.classList.toggle('bad', fuera > 0);
+}
+function listarOpciones(m) {
+  m.el.querySelector('.lista').innerHTML = buscados(m).map(v =>
+    `<label><input type="checkbox" value="${esc(v)}" ${marcado(m, v) ? 'checked' : ''}>${esc(v || m.vacio)}</label>`).join('') || '<span class="mut">Sin resultados</span>';
+  const [si, no] = m.el.querySelectorAll('button'), cuales = textoBuscado(m) ? 'encontradas' : 'todas';
+  si.textContent = `Marcar ${cuales}`; no.textContent = `Desmarcar ${cuales}`;
+  titular(m);
+}
+function llenarLista(clave, todos, valores) {
+  const el = $(LISTAS[clave]), opciones = [...new Set(valores)].filter(Boolean).sort((a, b) => a.localeCompare(b)), firma = opciones.join('\n');
+  if (el.firma === firma) return; // no cierra la lista si está desplegada
+  const elegido = el.firma === undefined ? guardado[clave] : el.value;
+  el.firma = firma;
+  el.innerHTML = `<option value="">${todos}</option>` + opciones.map(v => `<option>${esc(v)}</option>`).join('');
+  el.value = opciones.includes(elegido) ? elegido : '';
+}
+function llenarListas() {
+  for (const m of multis) {
+    const valores = distintos(m.campo);
+    if (valores.join('\n') !== m.valores.join('\n')) { m.valores = valores; listarOpciones(m) }
+  }
+  const activas = tareas.filter(activa);
+  llenarLista('partner', 'Todos los partners', tareas.map(t => t.partner));
+  llenarLista('fStatus', 'Todos los estados', tareas.map(t => t.status));
+  llenarLista('fBts', 'Todas las BTS', activas.map(t => t.bts));
+  llenarLista('fCat', 'Todas las categorías', activas.map(t => t.categoria));
+}
+
+// Mensaje para reportes: statement > BTS > categorías, o solo los IDs
+let generado = '';
+function resumen() {
+  const marcadas = [...sel].map(k => tareas.find(t => t.k === k)).filter(t => t && activa(t))
+    .sort((a, b) => a.st.localeCompare(b.st) || a.bts.localeCompare(b.bts));
+  const soloIds = $('#formato').value === 'ids', n = f => new Set(marcadas.map(f)).size;
+  let st, bts, msg = '';
+  if (soloIds) msg = marcadas.filter(t => t.id).map(t => t.id).join('\n');
+  else for (const t of marcadas) {
+    if (t.st !== st) { msg += `${msg && '\n'}>STATEMENT NUMBER: ${t.st}\n`; st = t.st; bts = null }
+    if (t.bts !== bts) { msg += `    >BTS: ${t.bts || '—'}\n`; bts = t.bts }
+    msg += `      *${t.cat}\n`;
+  }
+  const sinId = soloIds ? marcadas.filter(t => !t.id).length : 0;
+  $('#selCount').textContent = `Seleccionadas: ${marcadas.length} tareas · ${n(t => t.bts)} BTS · ${n(t => t.st)} statements` + (sinId ? ` · ${sinId} sin ID` : '');
+  $('#resumen').hidden = !marcadas.length;
+  if (msg === generado) return; // los datos nuevos no borran lo que se haya escrito en el mensaje
+  generado = msg; $('#mensaje').value = msg.trimEnd(); $('#copiar').textContent = 'Copiar';
+}
+function mostrarIntervalo(minutos) {
+  if ($('#minutos').value === intervalo) $('#minutos').value = minutos; // respeta lo que se esté escribiendo
+  intervalo = String(minutos);
+}
+async function pedir(ruta) {
+  const res = await fetch(ruta, { signal: AbortSignal.timeout(10000) }), cuerpo = await res.json();
+  if (!res.ok) throw new Error(cuerpo.error);
+  return cuerpo;
+}
+async function actualizar() {
+  try {
+    ESTADO = await pedir('/estado?desde=' + escritos);
+    conectado = true;
+    controles();
+    if (ESTADO.version !== version) {
+      const primera = !DATOS;
+      DATOS = await pedir('/datos'); version = ESTADO.version;
+      armarTareas(); llenarListas(); mostrarIntervalo(DATOS.intervalo_min); $('#fOmitir').checked = DATOS.omitir_aprobados;
+      pintar(); pintarNovedades(); resumen();
+      if (primera && !DATOS.filas.length) abrirLista();
+    }
+  } catch (error) { conectado = false; console.warn(error) }
+  cabecera();
+}
+function controles() {
+  const p = ESTADO.progreso, log = $('#actividad'), caja = $('#cuerpo');
+  $('#revisar').disabled = !!p;
+  $('#pausar').textContent = ESTADO.pausado ? 'Reanudar' : 'Pausar';
+  $('#encima').checked = ESTADO.encima;
+  $('#avance').hidden = !p;
+  if (p) {
+    $('#avance span').textContent = `Revisando ${p.hechos}/${p.total}${p.completo ? ' · búsqueda completa' : ''}`;
+    $('#avance progress').max = p.total || 1; $('#avance progress').value = p.hechos;
+  }
+  if (ESTADO.escritos < escritos) log.textContent = ''; // el monitor se volvió a abrir
+  if (ESTADO.actividad.length) {
+    const alFinal = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 40;
+    log.append(ESTADO.actividad.join(''));
+    if (log.textContent.length > 400000) log.textContent = log.textContent.slice(-300000);
+    if (alFinal && !$('#vActividad').hidden) caja.scrollTop = caja.scrollHeight;
+  }
+  escritos = ESTADO.escritos;
+}
+function ver(vista) {
+  document.querySelectorAll('nav button').forEach(b => {
+    const si = b.dataset.vista === vista;
+    b.setAttribute('aria-selected', si); $('#' + b.dataset.vista).hidden = !si });
+  $('#cuerpo').scrollTop = vista === 'vActividad' ? $('#cuerpo').scrollHeight : 0;
+}
+$('#fText').value = guardado.texto || '';
+$('#fNov').checked = !!guardado.nov;
+$('#fComp').checked = !!guardado.comp;
+$('#fRech').value = guardado.fRech || '';
+const cambio = () => { if (DATOS) { guardar(); pintar() } };
+[...Object.values(LISTAS), '#fNov', '#fComp'].forEach(s => $(s).onchange = cambio);
+$('#fText').oninput = cambio;
+for (const m of multis) {
+  const aplicar = () => { llenarListas(); cambio(); resumen() };
+  m.el.querySelector('input[type=search]').oninput = () => listarOpciones(m);
+  m.el.querySelector('.lista').onchange = e => { marcar(m, e.target.value, e.target.checked); titular(m); aplicar() };
+  m.el.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const si = !!b.dataset.marcar;
+    if (textoBuscado(m)) buscados(m).forEach(v => marcar(m, v, si)); else { m.todas = si; m.set.clear() }
+    listarOpciones(m); aplicar() });
+}
+$('#partners').onclick = e => { const c = e.target.closest('.partner'); if (!c) return;
+  $('#fPartner').value = $('#fPartner').value === c.dataset.p ? '' : c.dataset.p; cambio() };
+$('#tbody').onchange = e => { const k = e.target.closest('tr.st').dataset.k; e.target.checked ? sel.add(k) : sel.delete(k); resumen() };
+$('#tbody').onclick = e => { const tr = e.target.closest('tr.st');
+  const portal = e.target.closest('[data-abrir]');
+  if (portal) return enviar('/abrir', { item: portal.dataset.abrir }, 'Abriendo el registro…');
+  if (!tr || e.target.closest('.chk') || getSelection().toString()) return; // redibujar la tabla borraría el texto que se está seleccionando para copiar
+  const k = tr.dataset.k; abiertos.has(k) ? abiertos.delete(k) : abiertos.add(k); cambio() };
+document.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => {
+  sortDir = sortK === th.dataset.k ? -sortDir : 1; sortK = th.dataset.k; cambio() });
+$('#formato').onchange = resumen;
+$('#selClear').onclick = () => { sel.clear(); pintar(); resumen() };
+$('#copiar').onclick = () => {
+  $('#mensaje').select();  // execCommand no pide permisos; si falla, queda listo para Ctrl+C
+  $('#copiar').textContent = document.execCommand('copy') ? '¡Copiado!' : 'Presiona Ctrl+C';
+};
+$('#minutos').oninput = () => $('#guardado').textContent = '';
+async function enviar(ruta, datos = {}, listo = 'Guardado', donde = '#guardado') {
+  const decir = texto => { $(donde).textContent = texto };
+  try {
+    const res = await fetch(ruta, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+    const cuerpo = await res.json();
+    decir(res.ok ? listo : cuerpo.error);
+    return res.ok;
+  } catch { decir('No se pudo: sin conexión con el monitor'); return false }
+}
+$('#fIntervalo').onsubmit = async e => {
+  e.preventDefault();
+  const minutos = $('#minutos').valueAsNumber;
+  if (await enviar('/intervalo', { minutos })) intervalo = String(minutos);
+};
+$('#fOmitir').onchange = async e => {
+  const activo = e.target.checked;
+  if (!await enviar('/omitir-aprobados', { activo })) e.target.checked = !activo;
+};
+
+// Controles de la app
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => ver(b.dataset.vista));
+$('#revisar').onclick = () => enviar('/revisar', {}, 'Revisión solicitada…');
+$('#pausar').onclick = () => enviar('/pausar', { activo: !ESTADO?.pausado }, '');
+$('#abrirPortal').onclick = () => enviar('/abrir-portal', {}, 'Abriendo el portal…');
+$('#encima').onchange = async e => {
+  const activo = e.target.checked;
+  if (!await enviar('/encima', { activo }, '')) e.target.checked = !activo;
+};
+$('#vistas').onclick = () => enviar('/vistas', {}, '');
+$('#eventos').onclick = e => {
+  const evento = DATOS.eventos.find(x => x.id === Number(e.target.closest('tr')?.dataset.id));
+  if (!evento || getSelection().toString()) return;
+  if (!evento.visto) enviar('/vistas', { id: evento.id }, '');
+  Object.values(LISTAS).forEach(s => $(s).value = ''); $('#fNov').checked = $('#fComp').checked = false;
+  $('#fText').value = evento.nombre.replace(/^[:\s]+/, '');
+  if (evento.item_id) abiertos.add('item:' + evento.item_id);
+  ver('vTareas'); cambio(); $('#fText').scrollIntoView({ block: 'center' });
+};
+document.querySelectorAll('[data-cerrar]').forEach(b => b.onclick = () => b.closest('dialog').close());
+
+const lineas = texto => [...new Set(texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean))];
+const contar = (extra = '') => { $('#cuenta').textContent = `${lineas($('#listaTexto').value).length} statements${extra}` };
+function ponerLista(valores, extra) { $('#listaTexto').value = valores.join('\n'); $('#errLista').textContent = ''; contar(extra) }
+async function abrirLista() {
+  try { ponerLista((await pedir('/opciones')).lista); $('#dLista').showModal() }
+  catch (error) { $('#guardado').textContent = `No se pudo abrir la lista: ${error.message}` }
+}
+$('#abrirLista').onclick = abrirLista;
+$('#listaTexto').oninput = () => contar();
+$('#importar').onclick = () => $('#archivo').click();
+$('#archivo').onchange = async e => {
+  const archivo = e.target.files[0]; e.target.value = '';
+  if (!archivo) return;
+  const texto = await archivo.text();
+  if (texto.includes('\uFFFD')) $('#errLista').textContent = 'No se pudo importar: el archivo no está en UTF-8.';
+  else ponerLista(lineas(texto), ` (de ${archivo.name})`);
+};
+$('#ultima').onclick = async () => {
+  try { const u = await pedir('/ultima-consulta'); ponerLista(u.lista, ` (de ${u.nombre})`) }
+  catch (error) { $('#errLista').textContent = error.message }
+};
+$('#dLista form').onsubmit = async e => {
+  e.preventDefault();
+  if (await enviar('/lista', { texto: $('#listaTexto').value }, '', '#errLista')) $('#dLista').close();
+};
+
+$('#abrirConfig').onclick = async () => {
+  try {
+    const { config, limites, tipos } = await pedir('/opciones');
+    $('#numeros').innerHTML = Object.entries(limites).map(([k, [nombre, min, max]]) => `<label class="row"><span>${esc(nombre)}</span>
+      <input type="number" name="${k}" min="${min}" max="${max}" step="1" value="${esc(config[k])}" required></label>`).join('');
+    $('#omitir').value = config.omitir.join(', ');
+    $('#avisos').innerHTML = '<legend>Avisar cuando haya</legend>' + Object.entries(tipos).map(([k, nombre]) =>
+      `<label><input type="checkbox" value="${k}" ${config.avisos[k] ? 'checked' : ''}> ${esc(nombre)}</label>`).join('');
+    $('#windows').checked = config.notificar_windows; $('#errConfig').textContent = '';
+    $('#dConfig').showModal();
+  } catch (error) { $('#guardado').textContent = `No se pudo abrir la configuración: ${error.message}` }
+};
+$('#dConfig form').onsubmit = async e => {
+  e.preventDefault();
+  const datos = { omitir: $('#omitir').value.split(','), notificar_windows: $('#windows').checked,
+    avisos: Object.fromEntries([...document.querySelectorAll('#avisos input')].map(c => [c.value, c.checked])) };
+  document.querySelectorAll('#numeros input').forEach(c => datos[c.name] = c.valueAsNumber);
+  if (await enviar('/config', datos, '', '#errConfig')) $('#dConfig').close();
+};
+(async function ciclo() { await actualizar(); setTimeout(ciclo, 1000) })();
+</script>
+</body>
+</html>
